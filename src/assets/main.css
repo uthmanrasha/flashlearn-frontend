@@ -1,35 +1,81 @@
 @import './base.css';
 
+:root {
+  color-scheme: dark;
+  --color-background: #0b1411;
+  --color-background-soft: #14211c;
+  --color-background-mute: #1b2b24;
+  --color-border: #2b4438;
+  --color-heading: #f2f7f3;
+  --color-text: #d3ded7;
+  --color-accent: #42b883;
+}
+
+html,
+body,
 #app {
-  max-width: 1280px;
-  margin: 0 auto;
-  padding: 2rem;
-  font-weight: normal;
+  min-width: 320px;
+  min-height: 100%;
 }
 
-a,
-.green {
-  text-decoration: none;
-  color: hsla(160, 100%, 37%, 1);
-  transition: 0.4s;
-  padding: 3px;
+body {
+  display: block;
+  min-height: 100vh;
+  color: var(--color-text);
+  background:
+    radial-gradient(ellipse at top, #183327 0%, transparent 55%),
+    var(--color-background);
+  font-size: 16px;
+  line-height: 1.55;
 }
 
-@media (hover: hover) {
-  a:hover {
-    background-color: hsla(160, 100%, 37%, 0.2);
-  }
+#app {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
 }
 
-@media (min-width: 1024px) {
-  body {
-    display: flex;
-    place-items: center;
-  }
+h1,
+h2,
+h3 {
+  color: var(--color-heading);
+  font-weight: 700;
+  line-height: 1.2;
+}
 
-  #app {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    padding: 0 2rem;
-  }
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  border: 1px solid var(--color-accent);
+  border-radius: 10px;
+  color: #f2fff8;
+  background: #1b3a2e;
+  transition:
+    background-color 150ms ease,
+    transform 150ms ease;
+}
+
+button:hover:not(:disabled) {
+  background: #285640;
+  transform: translateY(-1px);
+}
+
+input,
+textarea,
+select {
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  color: var(--color-heading);
+  background: var(--color-background-soft);
+}
+
+a {
+  color: var(--color-accent);
 }
