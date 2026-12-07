@@ -496,82 +496,222 @@ onMounted(() => {
 
 <style scoped>
 .flashlearn {
-  max-width: 900px;
+  max-width: 920px;
   margin: 0 auto;
-  padding: 24px;
+  padding-bottom: 48px;
 }
 
-.navigation,
-.button-row,
-.filters {
+.flashlearn > p:first-of-type {
+  max-width: 680px;
+  margin-bottom: 28px;
+  color: #b6c8bd;
+  font-size: 1.08rem;
+}
+
+h2 {
+  margin: 30px 0 16px;
+  font-size: 1.45rem;
+}
+
+.navigation {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin: 16px 0;
+  gap: 8px;
+  margin: 20px 0;
+  padding: 8px;
+  border: 1px solid #263d32;
+  border-radius: 16px;
+  background: #111d18;
 }
 
-.card-form {
-  display: grid;
-  gap: 12px;
-  max-width: 500px;
-  margin-bottom: 28px;
-}
-
-label {
-  display: grid;
-  gap: 6px;
-}
-
-input,
-textarea,
-select,
 button {
-  padding: 10px;
+  padding: 10px 16px;
+  border: 1px solid #355545;
+  border-radius: 10px;
+  color: #e8f4ec;
+  background: #1b3025;
   font: inherit;
-}
-
-textarea {
-  min-height: 80px;
-}
-
-button {
+  font-weight: 600;
   cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 150ms ease;
+}
+
+button:hover:not(:disabled) {
+  border-color: #42b883;
+  background: #254735;
+  transform: translateY(-1px);
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 3px solid #42b883;
+  outline-offset: 2px;
 }
 
 button:disabled {
-  cursor: default;
-  opacity: 0.7;
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .navigation .active {
   border-color: #42b883;
-  color: #42b883;
+  color: #092016;
+  background: #42b883;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 20px 0 28px;
+  padding: 18px;
+  border: 1px solid #263d32;
+  border-radius: 14px;
+  background: #111d18;
+}
+
+label {
+  display: grid;
+  flex: 1;
+  gap: 7px;
+  min-width: 180px;
+  color: #c8d8ce;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+
+.card-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 32px;
+  padding: 22px;
+  border: 1px solid #2b4438;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #16251d, #101a15);
+}
+
+.card-form label:nth-child(3),
+.card-form > button {
+  grid-column: 1 / -1;
+}
+
+input,
+textarea,
+select {
+  width: 100%;
+  padding: 11px 12px;
+  border: 1px solid #355545;
+  border-radius: 10px;
+  color: #f2f7f3;
+  background: #0e1913;
+  font: inherit;
+}
+
+textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+
+.card-form > button {
+  justify-self: start;
+  border-color: #42b883;
+  color: #092016;
+  background: #42b883;
+}
+
+.card-form > button:hover:not(:disabled) {
+  background: #62d19e;
 }
 
 .card,
 .study-card,
 .panel,
 .summary {
-  margin: 12px 0;
-  padding: 18px;
-  border: 1px solid #42b883;
-  border-radius: 10px;
+  margin: 14px 0;
+  padding: 22px;
+  border: 1px solid #2b4438;
+  border-radius: 16px;
+  background: linear-gradient(145deg, #16251d, #111b16);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 14%);
+}
+
+.card {
+  transition:
+    border-color 150ms ease,
+    transform 150ms ease;
+}
+
+.card:hover {
+  border-color: #42b883;
+  transform: translateY(-2px);
+}
+
+.card h3,
+.study-card h3,
+.panel h3 {
+  margin: 10px 0 14px;
+  color: #f2f7f3;
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
+.card p,
+.study-card p,
+.panel p {
+  margin: 8px 0;
+  color: #c5d2ca;
 }
 
 .meta {
-  opacity: 0.75;
+  display: inline-block;
+  padding: 4px 9px;
+  border: 1px solid #355545;
+  border-radius: 999px;
+  color: #93d8b2 !important;
+  background: #10251a;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+strong {
+  color: #eff8f2;
+  font-weight: 700;
+}
+
+.study-card {
+  padding: 28px;
+}
+
+.study-card h3 {
+  margin: 18px 0;
+  font-size: clamp(1.35rem, 3vw, 1.8rem);
 }
 
 .answer {
-  padding: 12px;
+  margin: 18px 0;
+  padding: 16px;
+  border-left: 3px solid #42b883;
   border-radius: 8px;
-  background: #42b88320;
+  color: #e5f3e9 !important;
+  background: #10251a;
+}
+
+.button-row,
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
 }
 
 .options {
   display: grid;
-  gap: 10px;
-  margin: 16px 0;
 }
 
 .options button {
@@ -579,26 +719,74 @@ button:disabled {
 }
 
 .options .correct {
-  border-color: #16834f;
-  background: #42b88330;
+  border-color: #42b883;
+  background: #1c5036;
 }
 
-.options .incorrect,
+.options .incorrect {
+  border-color: #d77979;
+  background: #482626;
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.summary p {
+  margin: 0;
+  padding: 14px;
+  border: 1px solid #263d32;
+  border-radius: 12px;
+  color: #c8d8ce;
+  background: #111d18;
+}
+
+.error,
+.success {
+  margin: 14px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+}
+
 .error {
-  color: #c33;
+  border: 1px solid #794545;
+  color: #ffc0c0;
+  background: #321c1c;
 }
 
 .success {
-  color: #16834f;
+  border: 1px solid #2e694b;
+  color: #a7efc3;
+  background: #142a1d;
 }
 
 @media (max-width: 600px) {
-  .flashlearn {
+  .card-form,
+  .summary {
+    grid-template-columns: 1fr;
+  }
+
+  .card-form label:nth-child(3),
+  .card-form > button {
+    grid-column: auto;
+  }
+
+  .card-form,
+  .card,
+  .study-card,
+  .panel,
+  .summary {
     padding: 16px;
   }
 
   .filters label {
-    width: 100%;
+    min-width: 100%;
+  }
+
+  .navigation button {
+    flex: 1;
   }
 }
 </style>
