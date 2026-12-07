@@ -31,6 +31,20 @@ const cards: Flashcard[] = [
 ]
 
 const fetchMock = vi.fn()
+const memoryStorage = new Map<string, string>()
+
+const localStorageMock = {
+  getItem: (key: string) => memoryStorage.get(key) ?? null,
+  setItem: (key: string, value: string) => {
+    memoryStorage.set(key, String(value))
+  },
+  removeItem: (key: string) => {
+    memoryStorage.delete(key)
+  },
+  clear: () => memoryStorage.clear(),
+}
+
+vi.stubGlobal('localStorage', localStorageMock as Storage)
 vi.stubGlobal('fetch', fetchMock)
 
 function jsonResponse(data: unknown) {
@@ -50,7 +64,7 @@ async function mountWithCards(flashcards = cards) {
 }
 
 beforeEach(() => {
-  localStorage.clear()
+  memoryStorage.clear()
   fetchMock.mockReset()
 })
 
