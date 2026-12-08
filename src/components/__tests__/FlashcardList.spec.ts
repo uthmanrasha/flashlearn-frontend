@@ -11,7 +11,7 @@ type Flashcard = {
 }
 
 const apiUrl = 'https://flashcardbackend-ddkh.onrender.com'
-const progressKey = 'flashlearn-progress'
+const progressKey = 'flashlearn-progress-1'
 
 const cards: Flashcard[] = [
   {
@@ -50,6 +50,7 @@ vi.stubGlobal('fetch', fetchMock)
 function jsonResponse(data: unknown) {
   return {
     ok: true,
+    status: 200,
     json: async () => data,
   }
 }
@@ -64,11 +65,54 @@ async function mountWithCards(flashcards = cards) {
 }
 
 beforeEach(() => {
+  vi.restoreAllMocks()
   memoryStorage.clear()
+  localStorageMock.setItem('flashlearn-token', 'test-token')
+  localStorageMock.setItem('flashlearn-user-id', '1')
+  localStorageMock.setItem('flashlearn-user-email', 'test@example.com')
   fetchMock.mockReset()
 })
 
 describe('FlashcardList', () => {
+  it('meldet einen User an und lädt danach dessen Lernkarten', async () => {
+    localStorageMock.clear()
+
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          token: 'new-test-token',
+          userId: 1,
+          email: 'test@example.com',
+        }),
+      )
+      .mockResolvedValueOnce(jsonResponse(cards))
+
+    const wrapper = mount(FlashcardList)
+    await flushPromises()
+
+    const inputs = wrapper.findAll('.auth-form input')
+    await inputs[0]!.setValue('test@example.com')
+    await inputs[1]!.setValue('testpassword123')
+    await wrapper.find('.auth-form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      `${apiUrl}/auth/login`,
+      expect.objectContaining({
+        method: 'POST',
+      }),
+    )
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `${apiUrl}/flashcards`,
+      expect.objectContaining({
+        headers: { Authorization: 'Bearer new-test-token' },
+      }),
+    )
+    expect(wrapper.text()).toContain('Was ist Polymorphie?')
+  })
+
   it('lädt und zeigt die Lernkarten an', async () => {
     const wrapper = await mountWithCards()
 
@@ -106,6 +150,10 @@ describe('FlashcardList', () => {
       `${apiUrl}/flashcards`,
       expect.objectContaining({
         method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer test-token',
+        },
         body: JSON.stringify({
           subject: 'Mathematik',
           question: 'Was ist 2 + 2?',
@@ -117,6 +165,66 @@ describe('FlashcardList', () => {
 
     expect(wrapper.text()).toContain('Die Lernkarte wurde gespeichert.')
     expect(wrapper.text()).toContain('Was ist 2 + 2?')
+  })
+
+  it('bearbeitet eine Lernkarte', async () => {
+    const updatedCard: Flashcard = {
+      ...cards[0]!,
+      question: 'Was bedeutet Polymorphie?',
+    }
+
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(cards))
+      .mockResolvedValueOnce(jsonResponse(updatedCard))
+
+    const wrapper = await mountWithCards()
+
+    await wrapper.find('[aria-label="Lernkarte bearbeiten: Was ist Polymorphie?"]').trigger('click')
+
+    const inputs = wrapper.findAll('.card-form input')
+    await inputs[1]!.setValue('Was bedeutet Polymorphie?')
+    await wrapper.find('.card-form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `${apiUrl}/flashcards/1`,
+      expect.objectContaining({
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer test-token',
+        },
+      }),
+    )
+
+    expect(wrapper.text()).toContain('Die Lernkarte wurde geändert.')
+    expect(wrapper.text()).toContain('Was bedeutet Polymorphie?')
+  })
+
+  it('löscht eine Lernkarte nach Bestätigung', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(cards))
+      .mockResolvedValueOnce({ ok: true, status: 204 })
+
+    const wrapper = await mountWithCards()
+
+    await wrapper.find('[aria-label="Lernkarte löschen: Was ist Polymorphie?"]').trigger('click')
+    await flushPromises()
+
+    expect(confirmSpy).toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      `${apiUrl}/flashcards/1`,
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer test-token' },
+      }),
+    )
+    expect(wrapper.text()).toContain('Die Lernkarte wurde gelöscht.')
+    expect(wrapper.text()).not.toContain('Was ist Polymorphie?')
   })
 
   it('filtert Lernkarten nach Schwierigkeitsgrad', async () => {

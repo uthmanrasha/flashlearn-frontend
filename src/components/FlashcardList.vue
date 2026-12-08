@@ -18,9 +18,32 @@ type CardProgress = {
 
 type ProgressById = Record<number, CardProgress>
 type View = 'cards' | 'study' | 'quiz' | 'progress'
+type AuthMode = 'login' | 'register'
+
+type AuthResponse = {
+  token: string
+  userId: number
+  email: string
+}
 
 const API_URL = 'https://flashcardbackend-ddkh.onrender.com'
 const PROGRESS_KEY = 'flashlearn-progress'
+const AUTH_TOKEN_KEY = 'flashlearn-token'
+const AUTH_USER_ID_KEY = 'flashlearn-user-id'
+const AUTH_EMAIL_KEY = 'flashlearn-user-email'
+
+function storedUserId(): number | null {
+  const value = Number(localStorage.getItem(AUTH_USER_ID_KEY))
+  return Number.isInteger(value) && value > 0 ? value : null
+}
+
+const authToken = ref(localStorage.getItem(AUTH_TOKEN_KEY) ?? '')
+const userId = ref<number | null>(storedUserId())
+const userEmail = ref(localStorage.getItem(AUTH_EMAIL_KEY) ?? '')
+const authMode = ref<AuthMode>('login')
+const authEmailInput = ref('')
+const authPasswordInput = ref('')
+const authSaving = ref(false)
 
 const flashcards = ref<Flashcard[]>([])
 const progress = ref<ProgressById>({})
@@ -29,12 +52,13 @@ const subject = ref('')
 const question = ref('')
 const answer = ref('')
 const difficultyLevel = ref('Medium')
+const editingId = ref<number | null>(null)
 
 const subjectFilter = ref('Alle')
 const difficultyFilter = ref('Alle')
 const activeView = ref<View>('cards')
 
-const loading = ref(true)
+const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const success = ref('')
@@ -53,9 +77,15 @@ const quizAnswer = ref('')
 const quizAnswered = ref(false)
 const quizFinished = ref(false)
 
-function readProgress(): ProgressById {
+function progressKey(id: number) {
+  return `${PROGRESS_KEY}-${id}`
+}
+
+function readProgress(id: number): ProgressById {
   try {
-    const savedProgress = localStorage.getItem(PROGRESS_KEY)
+    const savedProgress =
+      localStorage.getItem(progressKey(id)) ?? localStorage.getItem(PROGRESS_KEY)
+
     return savedProgress ? (JSON.parse(savedProgress) as ProgressById) : {}
   } catch {
     return {}
@@ -65,8 +95,10 @@ function readProgress(): ProgressById {
 watch(
   progress,
   (newProgress) => {
+    if (userId.value === null) return
+
     try {
-      localStorage.setItem(PROGRESS_KEY, JSON.stringify(newProgress))
+      localStorage.setItem(progressKey(userId.value), JSON.stringify(newProgress))
     } catch {
       // Die App funktioniert auch, wenn der Browser localStorage nicht zulässt.
     }
@@ -123,12 +155,111 @@ function cardProgress(cardId: number): CardProgress {
   )
 }
 
+async function responseError(response: Response, fallback: string): Promise<string> {
+  const body = await response.text()
+  if (!body) return fallback
+
+  try {
+    const parsed = JSON.parse(body) as { detail?: string; message?: string }
+    return parsed.detail ?? parsed.message ?? body
+  } catch {
+    return body
+  }
+}
+
+function clearSession() {
+  authToken.value = ''
+  userId.value = null
+  userEmail.value = ''
+  flashcards.value = []
+  progress.value = {}
+  editingId.value = null
+  activeView.value = 'cards'
+
+  localStorage.removeItem(AUTH_TOKEN_KEY)
+  localStorage.removeItem(AUTH_USER_ID_KEY)
+  localStorage.removeItem(AUTH_EMAIL_KEY)
+}
+
+function expireSession() {
+  clearSession()
+  error.value = 'Deine Anmeldung ist abgelaufen. Bitte melde dich erneut an.'
+}
+
+function logout() {
+  clearSession()
+  error.value = ''
+  success.value = ''
+}
+
+function toggleAuthMode() {
+  authMode.value = authMode.value === 'login' ? 'register' : 'login'
+  authPasswordInput.value = ''
+  error.value = ''
+  success.value = ''
+}
+
+async function authenticate() {
+  authSaving.value = true
+  error.value = ''
+  success.value = ''
+
+  try {
+    const endpoint = authMode.value === 'register' ? 'register' : 'login'
+    const response = await fetch(`${API_URL}/auth/${endpoint}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        email: authEmailInput.value.trim(),
+        password: authPasswordInput.value,
+      }),
+    })
+
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Anmeldung fehlgeschlagen.'))
+    }
+
+    const session = (await response.json()) as AuthResponse
+
+    authToken.value = session.token
+    userId.value = session.userId
+    userEmail.value = session.email
+
+    localStorage.setItem(AUTH_TOKEN_KEY, session.token)
+    localStorage.setItem(AUTH_USER_ID_KEY, String(session.userId))
+    localStorage.setItem(AUTH_EMAIL_KEY, session.email)
+
+    progress.value = readProgress(session.userId)
+    authPasswordInput.value = ''
+
+    await loadFlashcards()
+  } catch (caught) {
+    error.value =
+      caught instanceof Error ? caught.message : 'Anmeldung fehlgeschlagen.'
+  } finally {
+    authSaving.value = false
+  }
+}
+
 async function loadFlashcards() {
+  if (!authToken.value) return
+
   loading.value = true
   error.value = ''
 
   try {
-    const response = await fetch(`${API_URL}/flashcards`)
+    const response = await fetch(`${API_URL}/flashcards`, {
+      headers: {
+        Authorization: `Bearer ${authToken.value}`,
+      },
+    })
+
+    if (response.status === 401) {
+      expireSession()
+      return
+    }
 
     if (!response.ok) {
       throw new Error('Fehler beim Laden')
@@ -142,16 +273,48 @@ async function loadFlashcards() {
   }
 }
 
-async function addFlashcard() {
+function resetCardForm() {
+  subject.value = ''
+  question.value = ''
+  answer.value = ''
+  difficultyLevel.value = 'Medium'
+  editingId.value = null
+}
+
+function editFlashcard(card: Flashcard) {
+  subject.value = card.subject
+  question.value = card.question
+  answer.value = card.answer
+  difficultyLevel.value = card.difficultyLevel
+  editingId.value = card.id
+  activeView.value = 'cards'
+  error.value = ''
+  success.value = ''
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+function cancelEdit() {
+  resetCardForm()
+  error.value = ''
+  success.value = ''
+}
+
+async function saveFlashcard() {
   saving.value = true
   error.value = ''
   success.value = ''
 
+  const isEditing = editingId.value !== null
+  const url = isEditing
+    ? `${API_URL}/flashcards/${editingId.value}`
+    : `${API_URL}/flashcards`
+
   try {
-    const response = await fetch(`${API_URL}/flashcards`, {
-      method: 'POST',
+    const response = await fetch(url, {
+      method: isEditing ? 'PUT' : 'POST',
       headers: {
         'Content-Type': 'application/json',
+        Authorization: `Bearer ${authToken.value}`,
       },
       body: JSON.stringify({
         subject: subject.value,
@@ -161,22 +324,77 @@ async function addFlashcard() {
       }),
     })
 
+    if (response.status === 401) {
+      expireSession()
+      return
+    }
+
     if (!response.ok) {
-      throw new Error('Fehler beim Speichern')
+      throw new Error(
+        await responseError(
+          response,
+          isEditing ? 'Die Lernkarte konnte nicht geändert werden.' : 'Die Lernkarte konnte nicht gespeichert werden.',
+        ),
+      )
     }
 
     const savedFlashcard = (await response.json()) as Flashcard
-    flashcards.value.unshift(savedFlashcard)
 
-    subject.value = ''
-    question.value = ''
-    answer.value = ''
-    difficultyLevel.value = 'Medium'
-    success.value = 'Die Lernkarte wurde gespeichert.'
-  } catch {
-    error.value = 'Die Lernkarte konnte nicht gespeichert werden.'
+    if (isEditing) {
+      const index = flashcards.value.findIndex((card) => card.id === savedFlashcard.id)
+      if (index !== -1) flashcards.value[index] = savedFlashcard
+      success.value = 'Die Lernkarte wurde geändert.'
+    } else {
+      flashcards.value.unshift(savedFlashcard)
+      success.value = 'Die Lernkarte wurde gespeichert.'
+    }
+
+    resetCardForm()
+  } catch (caught) {
+    error.value =
+      caught instanceof Error ? caught.message : 'Speichern fehlgeschlagen.'
   } finally {
     saving.value = false
+  }
+}
+
+async function deleteFlashcard(card: Flashcard) {
+  const confirmed = window.confirm(
+    `Möchtest du die Lernkarte „${card.question}“ wirklich löschen?`,
+  )
+  if (!confirmed) return
+
+  error.value = ''
+  success.value = ''
+
+  try {
+    const response = await fetch(`${API_URL}/flashcards/${card.id}`, {
+      method: 'DELETE',
+      headers: {
+        Authorization: `Bearer ${authToken.value}`,
+      },
+    })
+
+    if (response.status === 401) {
+      expireSession()
+      return
+    }
+
+    if (!response.ok) {
+      throw new Error('Die Lernkarte konnte nicht gelöscht werden.')
+    }
+
+    flashcards.value = flashcards.value.filter((item) => item.id !== card.id)
+
+    const updatedProgress = { ...progress.value }
+    delete updatedProgress[card.id]
+    progress.value = updatedProgress
+
+    if (editingId.value === card.id) resetCardForm()
+
+    success.value = 'Die Lernkarte wurde gelöscht.'
+  } catch {
+    error.value = 'Die Lernkarte konnte nicht gelöscht werden.'
   }
 }
 
@@ -257,9 +475,7 @@ function startQuiz() {
   quizFinished.value = false
 
   const firstCard = quizCards.value[0]
-  if (firstCard) {
-    quizOptions.value = makeQuizOptions(firstCard)
-  }
+  if (firstCard) quizOptions.value = makeQuizOptions(firstCard)
 }
 
 function submitQuizAnswer(selectedAnswer: string) {
@@ -269,9 +485,7 @@ function submitQuizAnswer(selectedAnswer: string) {
   quizAnswered.value = true
 
   const isCorrect = selectedAnswer === currentQuizCard.value.answer
-  if (isCorrect) {
-    quizScore.value += 1
-  }
+  if (isCorrect) quizScore.value += 1
 
   recordAnswer(currentQuizCard.value.id, isCorrect)
 }
@@ -287,209 +501,312 @@ function nextQuizQuestion() {
   quizAnswered.value = false
 
   const nextCard = quizCards.value[quizIndex.value]
-  if (nextCard) {
-    quizOptions.value = makeQuizOptions(nextCard)
-  }
+  if (nextCard) quizOptions.value = makeQuizOptions(nextCard)
 }
 
 onMounted(() => {
-  progress.value = readProgress()
-  void loadFlashcards()
+  if (authToken.value && userId.value !== null) {
+    progress.value = readProgress(userId.value)
+    void loadFlashcards()
+  } else {
+    clearSession()
+  }
 })
 </script>
 
 <template>
   <section class="flashlearn">
-    <p>Erstelle Lernkarten, übe sie und beobachte deinen Lernfortschritt.</p>
+    <p class="intro">Erstelle Lernkarten, übe sie und beobachte deinen Lernfortschritt.</p>
 
-    <nav class="navigation" aria-label="FlashLearn-Bereiche">
-      <button
-        type="button"
-        :class="{ active: activeView === 'cards' }"
-        @click="activeView = 'cards'"
-      >
-        Lernkarten
-      </button>
-      <button type="button" :class="{ active: activeView === 'study' }" @click="startStudy">
-        Üben
-      </button>
-      <button type="button" :class="{ active: activeView === 'quiz' }" @click="startQuiz">
-        Quiz starten
-      </button>
-      <button
-        type="button"
-        :class="{ active: activeView === 'progress' }"
-        @click="activeView = 'progress'"
-      >
-        Fortschritt
-      </button>
-    </nav>
-
-    <p v-if="loading">Lernkarten werden geladen …</p>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="success" class="success" role="status">{{ success }}</p>
 
-    <div v-if="activeView !== 'progress'" class="filters">
-      <label>
-        Fach filtern
-        <select v-model="subjectFilter">
-          <option>Alle</option>
-          <option v-for="item in subjects" :key="item">{{ item }}</option>
-        </select>
-      </label>
+    <section v-if="!authToken" class="panel auth-panel">
+      <h2>{{ authMode === 'login' ? 'Anmelden' : 'Konto erstellen' }}</h2>
+      <p>
+        {{ authMode === 'login'
+        ? 'Melde dich an, um deine Lernkarten zu öffnen.'
+        : 'Erstelle ein Konto, um eigene Lernkarten zu speichern.' }}
+      </p>
 
-      <label>
-        Schwierigkeit filtern
-        <select v-model="difficultyFilter">
-          <option>Alle</option>
-          <option>Einfach</option>
-          <option>Medium</option>
-          <option>Hard</option>
-        </select>
-      </label>
-    </div>
-
-    <div v-if="activeView === 'cards'">
-      <h2>Neue Lernkarte</h2>
-
-      <form class="card-form" @submit.prevent="addFlashcard">
+      <form class="card-form auth-form" @submit.prevent="authenticate">
         <label>
-          Fach
-          <input v-model="subject" required />
+          E-Mail
+          <input
+            v-model="authEmailInput"
+            type="email"
+            autocomplete="email"
+            required
+          />
         </label>
 
         <label>
-          Frage
-          <input v-model="question" required />
+          Passwort
+          <input
+            v-model="authPasswordInput"
+            type="password"
+            :autocomplete="authMode === 'register' ? 'new-password' : 'current-password'"
+            minlength="8"
+            required
+          />
+        </label>
+
+        <button type="submit" :disabled="authSaving">
+          {{
+            authSaving
+              ? 'Wird verarbeitet …'
+              : authMode === 'login'
+                ? 'Anmelden'
+                : 'Konto erstellen'
+          }}
+        </button>
+      </form>
+
+      <button class="text-button" type="button" @click="toggleAuthMode">
+        {{
+          authMode === 'login'
+            ? 'Noch kein Konto? Jetzt registrieren'
+            : 'Schon ein Konto? Zur Anmeldung'
+        }}
+      </button>
+    </section>
+
+    <div v-else>
+      <div class="account-bar">
+        <span>Angemeldet als {{ userEmail }}</span>
+        <button type="button" @click="logout">Abmelden</button>
+      </div>
+
+      <nav class="navigation" aria-label="FlashLearn-Bereiche">
+        <button
+          type="button"
+          :class="{ active: activeView === 'cards' }"
+          @click="activeView = 'cards'"
+        >
+          Lernkarten
+        </button>
+        <button type="button" :class="{ active: activeView === 'study' }" @click="startStudy">
+          Üben
+        </button>
+        <button type="button" :class="{ active: activeView === 'quiz' }" @click="startQuiz">
+          Quiz starten
+        </button>
+        <button
+          type="button"
+          :class="{ active: activeView === 'progress' }"
+          @click="activeView = 'progress'"
+        >
+          Fortschritt
+        </button>
+      </nav>
+
+      <p v-if="loading">Lernkarten werden geladen …</p>
+
+      <div v-if="activeView !== 'progress'" class="filters">
+        <label>
+          Fach filtern
+          <select v-model="subjectFilter">
+            <option>Alle</option>
+            <option v-for="item in subjects" :key="item">{{ item }}</option>
+          </select>
         </label>
 
         <label>
-          Antwort
-          <textarea v-model="answer" required />
-        </label>
-
-        <label>
-          Schwierigkeit
-          <select v-model="difficultyLevel">
+          Schwierigkeit filtern
+          <select v-model="difficultyFilter">
+            <option>Alle</option>
             <option>Einfach</option>
             <option>Medium</option>
             <option>Hard</option>
           </select>
         </label>
-
-        <button type="submit" :disabled="saving">
-          {{ saving ? 'Wird gespeichert …' : 'Lernkarte speichern' }}
-        </button>
-      </form>
-
-      <h2>Beispiel-Lernkarten</h2>
-      <p v-if="!loading && filteredCards.length === 0">Keine Lernkarten für diese Auswahl.</p>
-
-      <article v-for="card in filteredCards" :key="card.id" class="card">
-        <p class="meta">{{ card.subject }} · {{ card.difficultyLevel }}</p>
-        <h3>{{ card.question }}</h3>
-        <p><strong>Antwort:</strong> {{ card.answer }}</p>
-        <p>
-          Geübt: {{ cardProgress(card.id).attempts }} mal · Gewusst:
-          {{ cardProgress(card.id).remembered }} mal
-        </p>
-      </article>
-    </div>
-
-    <div v-else-if="activeView === 'study'">
-      <h2>Übungsmodus</h2>
-
-      <div v-if="studyFinished" class="panel">
-        <h3>Übungsrunde abgeschlossen!</h3>
-        <p>Du hast alle {{ filteredCards.length }} ausgewählten Karten durchgeübt.</p>
-        <button type="button" @click="startStudy">Noch einmal üben</button>
       </div>
 
-      <article v-else-if="currentStudyCard" class="study-card">
-        <p class="meta">
-          Karte {{ studyIndex + 1 }} von {{ filteredCards.length }} ·
-          {{ currentStudyCard.subject }} · {{ currentStudyCard.difficultyLevel }}
-        </p>
-        <h3>{{ currentStudyCard.question }}</h3>
+      <div v-if="activeView === 'cards'">
+        <h2>{{ editingId === null ? 'Neue Lernkarte' : 'Lernkarte bearbeiten' }}</h2>
 
-        <button v-if="!answerVisible" type="button" @click="answerVisible = true">
-          Antwort anzeigen
-        </button>
+        <form class="card-form" @submit.prevent="saveFlashcard">
+          <label>
+            Fach
+            <input v-model="subject" maxlength="255" required />
+          </label>
 
-        <div v-else>
-          <p class="answer">{{ currentStudyCard.answer }}</p>
-          <p>Hattest du die Antwort gewusst?</p>
-          <div class="button-row">
-            <button type="button" @click="finishStudyCard(true)">Ja, gewusst</button>
-            <button type="button" @click="finishStudyCard(false)">Noch üben</button>
-          </div>
-        </div>
-      </article>
-    </div>
+          <label>
+            Frage
+            <input v-model="question" maxlength="255" required />
+          </label>
 
-    <div v-else-if="activeView === 'quiz'">
-      <h2>Quiz</h2>
+          <label>
+            Antwort
+            <textarea v-model="answer" maxlength="255" required />
+          </label>
 
-      <div v-if="quizFinished" class="panel">
-        <h3>Quiz beendet</h3>
-        <p>Du hast {{ quizScore }} von {{ quizCards.length }} Fragen richtig beantwortet.</p>
-        <button type="button" @click="startQuiz">Neues Quiz starten</button>
-      </div>
+          <label>
+            Schwierigkeit
+            <select v-model="difficultyLevel">
+              <option>Einfach</option>
+              <option>Medium</option>
+              <option>Hard</option>
+            </select>
+          </label>
 
-      <article v-else-if="currentQuizCard" class="study-card">
-        <p class="meta">Frage {{ quizIndex + 1 }} von {{ quizCards.length }}</p>
-        <h3>{{ currentQuizCard.question }}</h3>
+          <button type="submit" :disabled="saving">
+            {{
+              saving
+                ? 'Wird gespeichert …'
+                : editingId === null
+                  ? 'Lernkarte speichern'
+                  : 'Änderungen speichern'
+            }}
+          </button>
 
-        <div class="options">
           <button
-            v-for="option in quizOptions"
-            :key="option"
+            v-if="editingId !== null"
+            class="cancel-button"
             type="button"
-            :disabled="quizAnswered"
-            :class="{
-              correct: quizAnswered && option === currentQuizCard.answer,
-              incorrect: quizAnswered && option === quizAnswer && option !== currentQuizCard.answer,
-            }"
-            @click="submitQuizAnswer(option)"
+            @click="cancelEdit"
           >
-            {{ option }}
+            Abbrechen
           </button>
-        </div>
+        </form>
 
-        <div v-if="quizAnswered">
-          <p v-if="quizAnswer === currentQuizCard.answer" class="success">Richtig!</p>
-          <p v-else class="error">Die richtige Antwort ist: {{ currentQuizCard.answer }}</p>
-          <button type="button" @click="nextQuizQuestion">
-            {{ quizIndex + 1 === quizCards.length ? 'Ergebnis anzeigen' : 'Nächste Frage' }}
-          </button>
-        </div>
-      </article>
-    </div>
-
-    <div v-else>
-      <h2>Dein Lernfortschritt</h2>
-
-      <div class="summary">
-        <p>
-          <strong>Geübte Karten:</strong> {{ progressSummary.practicedCards }} /
-          {{ flashcards.length }}
+        <h2>Deine Lernkarten</h2>
+        <p v-if="!loading && filteredCards.length === 0">
+          Für diese Auswahl gibt es keine Lernkarten.
         </p>
-        <p><strong>Übungsversuche:</strong> {{ progressSummary.attempts }}</p>
-        <p><strong>Richtig gewusst:</strong> {{ progressSummary.remembered }}</p>
-        <p><strong>Richtige Antworten:</strong> {{ progressSummary.correctPercent }} %</p>
+
+        <article v-for="card in filteredCards" :key="card.id" class="card">
+          <p class="meta">{{ card.subject }} · {{ card.difficultyLevel }}</p>
+          <h3>{{ card.question }}</h3>
+          <p><strong>Antwort:</strong> {{ card.answer }}</p>
+          <p>
+            Geübt: {{ cardProgress(card.id).attempts }} mal ·
+            Gewusst: {{ cardProgress(card.id).remembered }} mal
+          </p>
+
+          <div class="card-actions">
+            <button
+              class="icon-button"
+              type="button"
+              :aria-label="`Lernkarte bearbeiten: ${card.question}`"
+              title="Bearbeiten"
+              @click="editFlashcard(card)"
+            >
+              ✏️
+            </button>
+            <button
+              class="icon-button delete-button"
+              type="button"
+              :aria-label="`Lernkarte löschen: ${card.question}`"
+              title="Löschen"
+              @click="deleteFlashcard(card)"
+            >
+              🗑️
+            </button>
+          </div>
+        </article>
       </div>
 
-      <p v-if="progressSummary.attempts === 0">
-        Dein Fortschritt erscheint hier, sobald du Karten übst oder ein Quiz machst.
-      </p>
+      <div v-else-if="activeView === 'study'">
+        <h2>Übungsmodus</h2>
 
-      <article v-for="card in flashcards" :key="card.id" class="card">
-        <p class="meta">{{ card.subject }} · {{ card.difficultyLevel }}</p>
-        <h3>{{ card.question }}</h3>
-        <p>Versuche: {{ cardProgress(card.id).attempts }}</p>
-        <p>Gewusst: {{ cardProgress(card.id).remembered }} mal</p>
-        <p>Noch zu üben: {{ cardProgress(card.id).reviewAgain }} mal</p>
-      </article>
+        <div v-if="studyFinished" class="panel">
+          <h3>Übungsrunde abgeschlossen!</h3>
+          <p>Du hast alle {{ filteredCards.length }} ausgewählten Karten durchgeübt.</p>
+          <button type="button" @click="startStudy">Noch einmal üben</button>
+        </div>
+
+        <article v-else-if="currentStudyCard" class="study-card">
+          <p class="meta">
+            Karte {{ studyIndex + 1 }} von {{ filteredCards.length }} ·
+            {{ currentStudyCard.subject }} · {{ currentStudyCard.difficultyLevel }}
+          </p>
+          <h3>{{ currentStudyCard.question }}</h3>
+
+          <button v-if="!answerVisible" type="button" @click="answerVisible = true">
+            Antwort anzeigen
+          </button>
+
+          <div v-else>
+            <p class="answer">{{ currentStudyCard.answer }}</p>
+            <p>Hattest du die Antwort gewusst?</p>
+            <div class="button-row">
+              <button type="button" @click="finishStudyCard(true)">Ja, gewusst</button>
+              <button type="button" @click="finishStudyCard(false)">Noch üben</button>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div v-else-if="activeView === 'quiz'">
+        <h2>Quiz</h2>
+
+        <div v-if="quizFinished" class="panel">
+          <h3>Quiz beendet</h3>
+          <p>Du hast {{ quizScore }} von {{ quizCards.length }} Fragen richtig beantwortet.</p>
+          <button type="button" @click="startQuiz">Neues Quiz starten</button>
+        </div>
+
+        <article v-else-if="currentQuizCard" class="study-card">
+          <p class="meta">Frage {{ quizIndex + 1 }} von {{ quizCards.length }}</p>
+          <h3>{{ currentQuizCard.question }}</h3>
+
+          <div class="options">
+            <button
+              v-for="option in quizOptions"
+              :key="option"
+              type="button"
+              :disabled="quizAnswered"
+              :class="{
+                correct: quizAnswered && option === currentQuizCard.answer,
+                incorrect:
+                  quizAnswered &&
+                  option === quizAnswer &&
+                  option !== currentQuizCard.answer,
+              }"
+              @click="submitQuizAnswer(option)"
+            >
+              {{ option }}
+            </button>
+          </div>
+
+          <div v-if="quizAnswered">
+            <p v-if="quizAnswer === currentQuizCard.answer" class="success">Richtig!</p>
+            <p v-else class="error">
+              Die richtige Antwort ist: {{ currentQuizCard.answer }}
+            </p>
+            <button type="button" @click="nextQuizQuestion">
+              {{ quizIndex + 1 === quizCards.length ? 'Ergebnis anzeigen' : 'Nächste Frage' }}
+            </button>
+          </div>
+        </article>
+      </div>
+
+      <div v-else>
+        <h2>Dein Lernfortschritt</h2>
+
+        <div class="summary">
+          <p>
+            <strong>Geübte Karten:</strong>
+            {{ progressSummary.practicedCards }} / {{ flashcards.length }}
+          </p>
+          <p><strong>Übungsversuche:</strong> {{ progressSummary.attempts }}</p>
+          <p><strong>Richtig gewusst:</strong> {{ progressSummary.remembered }}</p>
+          <p><strong>Richtige Antworten:</strong> {{ progressSummary.correctPercent }} %</p>
+        </div>
+
+        <p v-if="progressSummary.attempts === 0">
+          Dein Fortschritt erscheint hier, sobald du Karten übst oder ein Quiz machst.
+        </p>
+
+        <article v-for="card in flashcards" :key="card.id" class="card">
+          <p class="meta">{{ card.subject }} · {{ card.difficultyLevel }}</p>
+          <h3>{{ card.question }}</h3>
+          <p>Versuche: {{ cardProgress(card.id).attempts }}</p>
+          <p>Gewusst: {{ cardProgress(card.id).remembered }} mal</p>
+          <p>Noch zu üben: {{ cardProgress(card.id).reviewAgain }} mal</p>
+        </article>
+      </div>
     </div>
   </section>
 </template>
@@ -501,7 +818,7 @@ onMounted(() => {
   padding-bottom: 48px;
 }
 
-.flashlearn > p:first-of-type {
+.intro {
   max-width: 680px;
   margin-bottom: 28px;
   color: #b6c8bd;
@@ -513,15 +830,28 @@ h2 {
   font-size: 1.45rem;
 }
 
-.navigation {
+.navigation,
+.account-bar,
+.button-row,
+.card-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
+}
+
+.navigation {
   margin: 20px 0;
   padding: 8px;
   border: 1px solid #263d32;
   border-radius: 16px;
   background: #111d18;
+}
+
+.account-bar {
+  justify-content: space-between;
+  margin: 16px 0;
+  color: #c8d8ce;
 }
 
 button {
@@ -618,15 +948,42 @@ textarea {
   resize: vertical;
 }
 
-.card-form > button {
+.card-form > button:not(.cancel-button) {
   justify-self: start;
   border-color: #42b883;
   color: #092016;
   background: #42b883;
 }
 
-.card-form > button:hover:not(:disabled) {
+.card-form > button:not(.cancel-button):hover:not(:disabled) {
   background: #62d19e;
+}
+
+.cancel-button {
+  justify-self: start;
+}
+
+.auth-panel {
+  max-width: 560px;
+  margin: 24px auto;
+}
+
+.auth-panel > p {
+  color: #c5d2ca;
+}
+
+.text-button {
+  border: 0;
+  padding-left: 0;
+  color: #93d8b2;
+  background: transparent;
+}
+
+.text-button:hover:not(:disabled) {
+  border: 0;
+  color: #c3f1d5;
+  background: transparent;
+  transform: none;
 }
 
 .card,
@@ -684,6 +1041,22 @@ strong {
   font-weight: 700;
 }
 
+.card-actions {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.icon-button {
+  min-width: 44px;
+  padding: 8px 12px;
+  font-size: 1.1rem;
+}
+
+.delete-button:hover:not(:disabled) {
+  border-color: #d77979;
+  background: #482626;
+}
+
 .study-card {
   padding: 28px;
 }
@@ -704,9 +1077,6 @@ strong {
 
 .button-row,
 .options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
   margin-top: 16px;
 }
 
